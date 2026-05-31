@@ -11,24 +11,10 @@ import { GitHubAuth } from './auth/github';
 import { createTokenStore } from './auth/tokenStore';
 import { AppError, ValidationError } from './lib/errors';
 import { log, setLogLevel, withContext } from './lib/logger';
-import { createGitHubTools } from './tools/github';
-import { echoTool } from './tools/echoTool';
-import { greetTool } from './tools/greetTool';
-import {
-  callPerplexityStream,
-  perplexityStreamTool,
-  perplexityTool
-} from './tools/perplexityTool';
+import { buildTools, type McpTool } from './tools/registry';
+import { callPerplexityStream } from './tools/perplexityTool';
 
-export interface McpTool<TInput = any, TOutput = any> {
-  name: string;
-  description: string;
-  schema: {
-    input: object;
-    output: object;
-  };
-  invoke(input: TInput): Promise<TOutput>;
-}
+export type { McpTool };
 
 export interface AppDeps {
   config: AppConfig;
@@ -45,13 +31,7 @@ export interface AppDeps {
 export function buildApp(deps: AppDeps): express.Express {
   const { config, auth, adapter } = deps;
 
-  const tools: McpTool[] = [
-    echoTool,
-    greetTool,
-    perplexityTool,
-    perplexityStreamTool,
-    ...createGitHubTools(adapter)
-  ];
+  const tools = buildTools(adapter);
 
   const app = express();
 

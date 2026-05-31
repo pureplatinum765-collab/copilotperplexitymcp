@@ -1,4 +1,4 @@
-import type { McpTool } from '../server';
+import type { McpTool } from './registry';
 
 interface EchoInput {
   text: string;

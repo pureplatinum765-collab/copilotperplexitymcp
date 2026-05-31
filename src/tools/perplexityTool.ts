@@ -1,4 +1,4 @@
-import type { McpTool } from '../server';
+import type { McpTool } from './registry';
 
 /** Input object Copilot passes to the tool */
 interface PerplexityInput {

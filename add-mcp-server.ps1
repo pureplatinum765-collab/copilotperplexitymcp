@@ -1,30 +1,55 @@
 # add-mcp-server.ps1
 #
-# Patches your Claude Desktop or Claude Code config to add (or replace) a
-# remote MCP server entry. Defaults wire the Forge server at
-# http://localhost:8765/mcp; pass -Name / -Url to point elsewhere.
+# Patches your Claude Desktop or Claude Code config to add (or replace) an
+# MCP server entry. Supports both transports Claude Desktop accepts:
 #
-# Bearer token is read via Read-Host -AsSecureString. The token is held in
+#   - HTTP / SSE (default): -Url + bearer token, prompted securely.
+#   - Stdio: -Stdio + -Command + optional -CommandArgs + optional env vars.
+#
+# Bearer tokens read via Read-Host -AsSecureString. The token is held in
 # memory just long enough to be written into the config file, then zeroed.
 # It is never echoed to the terminal and never sent to me.
 #
 # Windows PowerShell 5.1 native.
 #
 # Examples:
-#   .\add-mcp-server.ps1                                   # forge -> Claude Desktop (default)
-#   .\add-mcp-server.ps1 -Client Code                      # forge -> Claude Code user settings
-#   .\add-mcp-server.ps1 -Name acme -Url https://x/mcp     # different server
-#   .\add-mcp-server.ps1 -Remove                           # remove forge from config
-#   .\add-mcp-server.ps1 -Restart                          # also restart Claude Desktop
+#   # HTTP server (Forge default):
+#   .\add-mcp-server.ps1
+#   .\add-mcp-server.ps1 -Name acme -Url https://x/mcp
+#
+#   # Stdio server — wire the bridge in this repo into Claude Desktop:
+#   .\add-mcp-server.ps1 -Stdio `
+#       -Name 'stackone-bridge' `
+#       -Command 'node' `
+#       -CommandArgs 'C:\path\to\copilotperplexitymcp\dist\stdio.js' `
+#       -PromptForGithubToken
+#
+#   # Stdio server — generic, no token:
+#   .\add-mcp-server.ps1 -Stdio -Name memory -Command npx `
+#       -CommandArgs '-y','@modelcontextprotocol/server-memory'
+#
+#   .\add-mcp-server.ps1 -Remove -Name stackone-bridge       # drop a server
+#   .\add-mcp-server.ps1 -Restart                            # also restart Claude Desktop
 
 [CmdletBinding()]
 param(
     [ValidateSet('Desktop', 'Code')]
     [string]$Client = 'Desktop',
     [string]$Name = 'forge',
+
+    # HTTP / SSE mode (default)
     [string]$Url = 'http://localhost:8765/mcp',
     [ValidateSet('http', 'sse')]
     [string]$Transport = 'http',
+
+    # Stdio mode — when -Stdio is set, $Url / $Transport are ignored.
+    [switch]$Stdio,
+    [string]$Command,
+    [string[]]$CommandArgs,
+    # Prompt securely for a GITHUB_TOKEN to inject as an env var for the
+    # spawned process. Useful when wiring the bridge stdio entry.
+    [switch]$PromptForGithubToken,
+
     [switch]$Remove,
     [switch]$Restart
 )
@@ -111,6 +136,36 @@ if ($Remove) {
     } else {
         Write-Host "MCP server '$Name' was not present; nothing to remove." -ForegroundColor DarkGray
     }
+} elseif ($Stdio) {
+    Write-Section "Wire stdio server '$Name' -> $Command $($CommandArgs -join ' ')"
+
+    if (-not $Command) {
+        Write-Host '-Command is required when -Stdio is set.' -ForegroundColor Red
+        exit 1
+    }
+
+    $entry = [PSCustomObject]@{
+        command = $Command
+    }
+    if ($CommandArgs) {
+        $entry | Add-Member -NotePropertyName 'args' -NotePropertyValue $CommandArgs
+    }
+
+    if ($PromptForGithubToken) {
+        $pat = Read-Secret 'Paste GITHUB_TOKEN for the spawned process (stays on this machine)'
+        if ($pat) {
+            $entry | Add-Member -NotePropertyName 'env' -NotePropertyValue ([PSCustomObject]@{
+                GITHUB_TOKEN = $pat
+            })
+            $pat = $null
+            Write-Host '  GITHUB_TOKEN attached to the entry env.' -ForegroundColor DarkGray
+        } else {
+            Write-Host '  Empty PAT, leaving env unset.' -ForegroundColor DarkGray
+        }
+    }
+
+    $config.mcpServers | Add-Member -NotePropertyName $Name -NotePropertyValue $entry -Force
+    Write-Host "Wired stdio server '$Name'" -ForegroundColor Green
 } else {
     Write-Section "Wire '$Name' -> $Url"
 
