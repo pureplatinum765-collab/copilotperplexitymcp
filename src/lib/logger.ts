@@ -27,8 +27,20 @@ const contextStore = new AsyncLocalStorage<LogContext>();
 
 let configuredLevel: Level = 'info';
 
+// When true, every log line goes to stderr — required when stdout is the
+// JSON-RPC channel (i.e. the MCP stdio transport).
+let forceStderr = false;
+
 export function setLogLevel(level: Level): void {
   configuredLevel = level;
+}
+
+/**
+ * Route ALL log output to stderr. Call this from any entry point that
+ * uses stdout as a protocol channel (e.g. stdio MCP transport).
+ */
+export function setLogOutputToStderr(value: boolean): void {
+  forceStderr = value;
 }
 
 export function withContext<T>(ctx: LogContext, fn: () => T): T {
@@ -48,7 +60,7 @@ function emit(level: Level, message: string, extra?: Record<string, unknown>): v
   };
 
   const line = JSON.stringify(record);
-  if (level === 'error') {
+  if (forceStderr || level === 'error') {
     console.error(line);
   } else {
     console.log(line);

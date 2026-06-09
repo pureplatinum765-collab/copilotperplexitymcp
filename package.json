@@ -4,9 +4,13 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/server.js",
-    "dev": "ts-node-dev --respawn --transpile-only src/server.ts"
+    "stdio": "node dist/stdio.js",
+    "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "test": "node -r ts-node/register --test tests/server.test.ts tests/auth.test.ts tests/adapter.test.ts tests/stdio.test.ts",
+    "smoke": "node -r ts-node/register scripts/smoke.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "cors": "^2.8.5",
     "express": "^4.19.2",
     "js-yaml": "^4.1.0"

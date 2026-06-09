@@ -11,7 +11,7 @@
  */
 
 import { ValidationError } from '../../lib/errors';
-import type { McpTool } from '../../server';
+import type { McpTool } from '../registry';
 import type { GitHubAdapter, RequestContext } from '../../adapters/types';
 
 interface CommonInput {
