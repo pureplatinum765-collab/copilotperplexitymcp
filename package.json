@@ -6,7 +6,8 @@
     "start": "node dist/server.js",
     "stdio": "node dist/stdio.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
-    "test": "node -r ts-node/register --test tests/server.test.ts tests/auth.test.ts tests/adapter.test.ts tests/stdio.test.ts"
+    "test": "node -r ts-node/register --test tests/server.test.ts tests/auth.test.ts tests/adapter.test.ts tests/stdio.test.ts",
+    "smoke": "node -r ts-node/register scripts/smoke.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

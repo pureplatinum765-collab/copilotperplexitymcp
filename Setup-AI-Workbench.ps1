@@ -26,7 +26,19 @@ param(
     [switch]$SkipInstall,
     [switch]$SkipOllama,
     [switch]$SkipTidy3,
-    [switch]$SkipClaude
+    [switch]$SkipClaude,
+    # Print what WOULD change to claude_desktop_config.json and skip every
+    # mutation: no winget, no ollama pull, no folder creation, no config
+    # write, no Claude Desktop restart. Token prompts are skipped too —
+    # placeholder strings appear in the printed diff instead.
+    [switch]$DryRun,
+    # Used by Pester tests + scripted automation. When set, pre-fills answers
+    # to the interactive prompts: 'tavily' | 'brave' | 'skip' for web search,
+    # 'y' | 'n' for the bridge prompt.
+    [ValidateSet('tavily', 'brave', 'skip')]
+    [string]$SearchChoice,
+    [ValidateSet('y', 'n')]
+    [string]$BridgeChoice
 )
 
 Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -43,6 +55,10 @@ function Note($msg) { Write-Host "  $msg" -ForegroundColor Yellow }
 function Has-Command($n) { return [bool](Get-Command $n -ErrorAction SilentlyContinue) }
 
 function Read-Secret($prompt) {
+    # DryRun never asks for real secrets. Tests + automation can drive the
+    # script end-to-end without prompting; the printed config diff shows
+    # placeholders where real values would go.
+    if ($DryRun) { return 'DRYRUN_PLACEHOLDER_NOT_A_REAL_TOKEN' }
     $secure = Read-Host -AsSecureString $prompt
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try {
@@ -82,6 +98,8 @@ if (-not $SkipInstall) {
     foreach ($pkg in $packages) {
         if (Has-Command $pkg.Cmd) {
             Skip "already installed: $($pkg.Name)"
+        } elseif ($DryRun) {
+            Skip "[DryRun] would install: $($pkg.Name)"
         } else {
             Note "installing $($pkg.Name)..."
             & winget install --id $pkg.Id --accept-source-agreements --accept-package-agreements --silent | Out-Host
@@ -102,6 +120,8 @@ if (-not $SkipOllama) {
         $existing = & ollama list 2>$null | Select-String -Pattern $modelRoot
         if ($existing) {
             Skip "$OllamaModel already pulled"
+        } elseif ($DryRun) {
+            Skip "[DryRun] would pull $OllamaModel"
         } else {
             Note "pulling $OllamaModel (a few minutes, ~2GB)..."
             & ollama pull $OllamaModel
@@ -122,19 +142,22 @@ if (-not $SkipTidy3) {
     foreach ($name in $bins.Keys) {
         $p = $bins[$name]
         if (Test-Path $p) { Skip "exists  $p" }
+        elseif ($DryRun) { Skip "[DryRun] would create $p" }
         else { New-Item -ItemType Directory -Path $p -Force | Out-Null; Step "created $p" }
     }
 
     $year = (Get-Date).Year.ToString()
     $yearPath = Join-Path $bins.Archive $year
     if (-not (Test-Path $yearPath)) {
-        New-Item -ItemType Directory -Path $yearPath -Force | Out-Null
-        Step "created $yearPath"
+        if ($DryRun) { Skip "[DryRun] would create $yearPath" }
+        else { New-Item -ItemType Directory -Path $yearPath -Force | Out-Null; Step "created $yearPath" }
     }
 
     foreach ($sub in @('Money','Health','Home','Important Docs')) {
         $sp = Join-Path $bins.Daily $sub
-        if (-not (Test-Path $sp)) { New-Item -ItemType Directory -Path $sp -Force | Out-Null; Step "created $sp" }
+        if (Test-Path $sp) { continue }
+        if ($DryRun) { Skip "[DryRun] would create $sp" }
+        else { New-Item -ItemType Directory -Path $sp -Force | Out-Null; Step "created $sp" }
     }
 
     $readmes = @{
@@ -145,6 +168,7 @@ if (-not $SkipTidy3) {
     foreach ($name in $bins.Keys) {
         $rp = Join-Path $bins[$name] '_READ ME.txt'
         if (Test-Path $rp) { Skip "kept    $rp (your edits are safe)" }
+        elseif ($DryRun) { Skip "[DryRun] would write $rp" }
         else {
             $enc = New-Object System.Text.UTF8Encoding($false)
             [System.IO.File]::WriteAllText($rp, $readmes[$name], $enc)
@@ -157,6 +181,7 @@ if (-not $SkipTidy3) {
         $desktop = [Environment]::GetFolderPath('Desktop')
         $lnkPath = Join-Path $desktop 'DROP FILES HERE (Inbox).lnk'
         if (Test-Path $lnkPath) { Skip "exists  $lnkPath" }
+        elseif ($DryRun) { Skip "[DryRun] would create Desktop shortcut: $lnkPath" }
         else {
             $ws = New-Object -ComObject WScript.Shell
             $lnk = $ws.CreateShortcut($lnkPath)
@@ -174,9 +199,17 @@ if (-not $SkipTidy3) {
 if (-not $SkipClaude) {
     Write-Section 'Step 4/4 — Wire Claude Desktop MCP servers'
 
-    $configFile = Join-Path $env:APPDATA 'Claude\claude_desktop_config.json'
+    # Allow tests to point at a temp file instead of touching the real config.
+    $configFile = if ($env:MCP_CLAUDE_CONFIG_PATH) {
+        $env:MCP_CLAUDE_CONFIG_PATH
+    } else {
+        Join-Path $env:APPDATA 'Claude\claude_desktop_config.json'
+    }
     $configDir = Split-Path -Parent $configFile
-    if (-not (Test-Path $configDir)) { New-Item -ItemType Directory -Path $configDir | Out-Null }
+    if (-not (Test-Path $configDir)) {
+        if ($DryRun) { Skip "[DryRun] would create $configDir" }
+        else { New-Item -ItemType Directory -Path $configDir | Out-Null }
+    }
 
     # Load existing config (or initialize). Refuses to proceed on malformed JSON.
     $config = $null
@@ -191,9 +224,13 @@ if (-not $SkipClaude) {
                 exit 1
             }
         }
-        $backup = "$configFile.bak.$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-        Copy-Item $configFile $backup
-        Skip "backup: $backup"
+        if (-not $DryRun) {
+            $backup = "$configFile.bak.$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+            Copy-Item $configFile $backup
+            Skip "backup: $backup"
+        } else {
+            Skip "[DryRun] would back up to $configFile.bak.<timestamp>"
+        }
     }
     if (-not $config) { $config = New-Object PSObject }
     if (-not ($config.PSObject.Properties.Name -contains 'mcpServers')) {
@@ -226,9 +263,13 @@ if (-not $SkipClaude) {
     $config.mcpServers | Add-Member -NotePropertyName 'sequential-thinking' -NotePropertyValue $stEntry -Force
     Step 'wired sequential-thinking'
 
-    # github (optional)
+    # github (optional, standalone — separate from our bridge below)
     Write-Host ''
-    $g = Read-Host "Wire GitHub MCP? (needs a PAT - github.com/settings/tokens) [y/N]"
+    # Skip the github MCP prompt entirely when any pre-filled answer was
+    # passed in (tests / scripted runs). The bridge below covers most github
+    # use cases, and the standalone github MCP is opt-in.
+    $g = if ($SearchChoice -or $BridgeChoice) { 'n' }
+         else { Read-Host "Wire standalone GitHub MCP? (needs a PAT - github.com/settings/tokens) [y/N]" }
     if ($g -eq 'y' -or $g -eq 'Y') {
         $pat = Read-Secret 'Paste GitHub PAT (ghp_... or github_pat_...)'
         if ($pat) {
@@ -251,7 +292,8 @@ if (-not $SkipClaude) {
     Write-Host "  - Tavily:  free tier, email signup only, no card  -> https://tavily.com" -ForegroundColor DarkGray
     Write-Host "  - Brave:   needs card on file even for free tier  -> brave.com/search/api" -ForegroundColor DarkGray
     Write-Host "  - skip:    re-run this script later to add either" -ForegroundColor DarkGray
-    $b = Read-Host "Wire web search MCP? [tavily / brave / skip] (default: skip)"
+    $b = if ($SearchChoice) { $SearchChoice }
+         else { Read-Host "Wire web search MCP? [tavily / brave / skip] (default: skip)" }
     switch -Regex ($b) {
         '^(t|tavily)$' {
             $tk = Read-Secret 'Paste Tavily API key (tvly-...)'
@@ -284,18 +326,21 @@ if (-not $SkipClaude) {
 
     # Local bridge (this repo's stdio entry) — optional.
     Write-Host ''
-    $useBridge = Read-Host "Wire the StackOne/GitHub bridge in this repo (dist/stdio.js) into Claude Desktop? [y/N]"
+    $useBridge = if ($BridgeChoice) { $BridgeChoice }
+                 else { Read-Host "Wire the StackOne/GitHub bridge in this repo (dist/stdio.js) into Claude Desktop? [y/N]" }
     if ($useBridge -eq 'y' -or $useBridge -eq 'Y') {
         # Try to detect dist/stdio.js relative to this script's home.
         $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
         $stdioJs = Join-Path $scriptDir 'dist\stdio.js'
-        if (-not (Test-Path $stdioJs)) {
+        $havePath = Test-Path $stdioJs
+        if (-not $havePath -and -not $DryRun) {
             $stdioJs = Read-Host "dist\stdio.js not found at $stdioJs. Paste the absolute path"
+            $havePath = Test-Path $stdioJs
         }
-        if (Test-Path $stdioJs) {
+        if ($havePath -or $DryRun) {
             $bridgeEntry = [PSCustomObject]@{
                 command = 'node'
-                args    = @((Resolve-Path $stdioJs).Path)
+                args    = @( if ($havePath) { (Resolve-Path $stdioJs).Path } else { $stdioJs } )
             }
             $pat = Read-Secret 'Paste GITHUB_TOKEN for the bridge (leave blank to skip)'
             if ($pat) {
@@ -310,8 +355,16 @@ if (-not $SkipClaude) {
     } else { Skip 'skipped bridge wiring (re-run later to add)' }
 
     $json = $config | ConvertTo-Json -Depth 10
-    Write-JsonUtf8NoBom -path $configFile -content $json
-    Step "wrote $configFile"
+    if ($DryRun) {
+        Write-Host ''
+        Write-Host "[DryRun] would write $configFile with:" -ForegroundColor Yellow
+        Write-Host '---'
+        Write-Host $json
+        Write-Host '---'
+    } else {
+        Write-JsonUtf8NoBom -path $configFile -content $json
+        Step "wrote $configFile"
+    }
 }
 
 # ---------------------------------------------------------------------------

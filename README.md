@@ -25,6 +25,40 @@ Backend: the adapter auto-selects — StackOne when `STACKONE_API_KEY` is set, G
 - Swagger for the new endpoints: [`assets/github_connector.yml`](assets/github_connector.yml)
 
 
+## One-command Windows setup
+
+`Setup-AI-Workbench.ps1` is a single paste-once PowerShell 5.1 script that installs Node + Ollama + Git + GitHub CLI, pulls a small local LLM, builds the Tidy3 file system, and wires Claude Desktop with the right MCP servers — including this bridge over stdio.
+
+```powershell
+# preview without touching anything
+.\Setup-AI-Workbench.ps1 -DryRun
+
+# the real thing
+.\Setup-AI-Workbench.ps1
+```
+
+### Web-search MCP decision matrix
+
+When prompted, pick one:
+
+| Choice  | Cost                                | Signup       | Use when                                  |
+|---------|-------------------------------------|--------------|-------------------------------------------|
+| `tavily` | Free up to 1,000 searches/month     | email only   | **Recommended.** Truly free, AI-friendly. |
+| `brave`  | Free up to 2,000 / month            | **needs card on file** | You already use Brave Search.   |
+| `skip`   | —                                   | —            | You'll get search via Perplexity.         |
+
+Re-running the script is safe: it backs up your `claude_desktop_config.json` with a timestamp and merges new entries — no duplicates.
+
+## Smoke loop (CI + local)
+
+`npm run smoke` spawns `dist/stdio.js`, drives a real `initialize` → `tools/list` → `tools/call echo` handshake, and asserts the 10-tool catalogue matches `src/tools/registry.ts`. No network, no external services, no Claude Desktop required.
+
+```bash
+npm ci && npm run build && npm test && npm run smoke
+```
+
+[`.github/workflows/smoke.yml`](.github/workflows/smoke.yml) runs this matrix on `ubuntu-latest` and `windows-latest` on every push and PR. On Windows it additionally runs Pester tests for `Setup-AI-Workbench.ps1` covering `-DryRun`, the `tavily/brave/skip` branches, and idempotency.
+
 ## Compatibility Summary
 
 | Layer | Compatible Targets |
